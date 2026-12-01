@@ -27,10 +27,9 @@ import { renderTransfer } from './ui/transfer.js';
 import { renderCsv } from './ui/csv.js';
 import { renderErase } from './ui/erase.js';
 import { renderLoss } from './ui/loss.js';
-import { renderSync } from './ui/sync.js';
 import { renderRestore } from './ui/restore.js';
 import { el } from './ui/dom.js';
-import { createNav } from './lib/nav.js';
+import { createNav, screenFromHash } from './lib/nav.js';
 
 const SCREENS = {
   create: renderCreate,
@@ -45,7 +44,6 @@ const SCREENS = {
   csv: renderCsv,
   erase: renderErase,
   loss: renderLoss,
-  sync: renderSync,
   restore: renderRestore,
 };
 
@@ -134,7 +132,6 @@ const app = {
         'generator',
         'csv',
         'loss',
-        'sync',
         'restore',
       ].includes(this.screen)
     ) {
@@ -146,6 +143,10 @@ const app = {
   toast(text) {
     const host = document.getElementById('toasts');
     if (!host) return;
+    // Модальная карточка живёт в top layer, а тост — в обычном слое под
+    // затемнением. showPopover поднимает тост выше диалога, иначе
+    // «Код скопирован» не видно. Без popover всё остаётся как раньше.
+    showToastLayer(host);
     const node = el('div', { class: 'toast', text });
     host.replaceChildren(node);
     // Тост поверх содержимого и не меняет высоту страницы: на экране,
@@ -156,6 +157,7 @@ const app = {
     if (this.toastTimer !== null) clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       host.replaceChildren();
+      hideToastLayer(host);
       this.toastTimer = null;
     }, TOAST_MS);
   },
@@ -388,8 +390,28 @@ function interactiveTarget(node) {
   return node.closest('button, a, label, input, textarea, select, summary');
 }
 
-function avoidToastOverlap(host, toastNode, target) {
-  host.classList.remove('toasts-top');
+// #toasts — popover: так тост попадает в top layer и виден поверх открытой
+// модальной карточки. Атрибут popover="manual" стоит в index.html; в
+// браузерах без Popover API функции просто не вызываются.
+function showToastLayer(host) {
+  if (typeof host.showPopover !== 'function') return;
+  try {
+    if (!host.matches(':popover-open')) host.showPopover();
+  } catch {
+    // popover почему-то не открылся — тост останется в обычном слое.
+  }
+}
+
+function hideToastLayer(host) {
+  if (typeof host.hidePopover !== 'function') return;
+  try {
+    if (host.matches(':popover-open')) host.hidePopover();
+  } catch {
+    // Уже закрыт — нечего делать.
+  }
+}
+
+function avoidToastOverlap(host, toastNode, target) {  host.classList.remove('toasts-top');
   if (!target || !target.isConnected) return;
   const toastRect = toastNode.getBoundingClientRect();
   const targetRect = target.getBoundingClientRect();
@@ -567,5 +589,24 @@ async function registerServiceWorker() {
   }
 }
 
+// Старый адрес #sync вёл на отдельный экран. Экран один — transfer;
+// после перехода убираем хвост из адреса, чтобы закладка не возвращала
+// туда снова.
+function applyHashScreen() {
+  const screen = screenFromHash(window.location.hash);
+  if (!screen || !app.session) return;
+  app.reset(screen);
+  try {
+    const { pathname, search } = window.location;
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${pathname}${search}`,
+    );
+  } catch {
+    // Адрес не почистился — экран уже transfer.
+  }
+}
+
 void registerServiceWorker();
-void boot();
+void boot().then(applyHashScreen);

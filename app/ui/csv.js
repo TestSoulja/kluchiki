@@ -361,9 +361,9 @@ export function renderCsv(app) {
 // подтверждением «понимаю, что файл не зашифрован» (plan.md §6).
 export function csvExportSection(app) {
   const section = el(
-    'section',
-    { class: 'section' },
-    el('h2', { class: 'h2', text: 'CSV (открытым текстом)' }),
+    'div',
+    { class: 'subsection' },
+    el('h3', { class: 'subhead', text: 'Записи в CSV' }),
     el('p', {
       class: 'text',
       text:

@@ -1,4 +1,5 @@
-// 7 — экспорт и импорт (docs/ui.md §5.7).
+// 7 — экспорт, импорт и копия (docs/ui.md §5.7). Здесь же блоки копии на
+// сервере и кода сохранения: отдельного экрана «Синхронизация» нет.
 
 import {
   el,
@@ -19,6 +20,11 @@ import {
   transferSections,
 } from '../lib/backup.js';
 import { csvExportSection } from './csv.js';
+import {
+  serverCopySection,
+  codeSection,
+  persistenceSection,
+} from './sync.js';
 
 export function renderTransfer(app) {
   const page = el('div', { class: 'page page-narrow' });
@@ -37,9 +43,18 @@ export function renderTransfer(app) {
       'div',
       { class: 'screen-header' },
       back,
-      heading('Экспорт и импорт'),
+      heading('Экспорт, импорт и копия'),
       el('span', { class: 'header-spacer' }),
     ),
+  );
+
+  page.append(
+    el('p', {
+      class: 'text',
+      text:
+        'Копия уходит на сервер только по кнопке «Сохранить онлайн»; ' +
+        'в копии нет мастер-пароля.',
+    }),
   );
 
   if (sections.unlockLink) {
@@ -64,6 +79,12 @@ export function renderTransfer(app) {
           'хранить её можно где угодно, но без мастер-пароля она не открывается',
       }),
     );
+
+    const fileBlock = el(
+      'div',
+      { class: 'subsection' },
+      el('h3', { class: 'subhead', text: 'Файл на диск' }),
+    );
     const download = button('Скачать файл', {
       onclick: async () => {
         const name = exportFilename();
@@ -75,11 +96,13 @@ export function renderTransfer(app) {
         app.toast(`Файл скачан: ${name}`);
       },
     });
-    exportBlock.append(el('div', { class: 'actions' }, download));
+    fileBlock.append(
+      el('div', { class: 'actions' }, download),
+      hint('Имя файла: kluchiki-ГГГГ-ММ-ДД.vault. Это те же байты, что в хранилище.'),
+    );
+    exportBlock.append(fileBlock, serverCopySection(app), csvExportSection(app));
     page.append(exportBlock);
   }
-
-  if (hasVault) page.append(csvExportSection(app));
 
   const importBlock = el(
     'section',
@@ -88,12 +111,17 @@ export function renderTransfer(app) {
     el('p', {
       class: 'text',
       text:
-        'Импорт заменит хранилище на этом устройстве: текущие записи и ' +
-        'способы входа будут потеряны, вернуть их можно только из файла, ' +
+        'Импорт из файла заменит хранилище на этом устройстве: текущие записи ' +
+        'и способы входа будут потеряны, вернуть их можно только из файла, ' +
         'который вы сохранили раньше',
     }),
   );
 
+  const fileImport = el(
+    'div',
+    { class: 'subsection' },
+    el('h3', { class: 'subhead', text: 'Из файла хранилища' }),
+  );
   const fileId = 'import-file';
   const fileInput = el('input', {
     id: fileId,
@@ -191,20 +219,41 @@ export function renderTransfer(app) {
     });
   });
 
-  importBlock.append(form);
-  importBlock.append(
+  fileImport.append(
+    form,
     hint(
       'файл проверяется до записи: чужой файл или файл новее этой версии ' +
         'не заменит хранилище',
     ),
   );
-  page.append(importBlock);
+  importBlock.append(fileImport);
+
+  const serverImport = el(
+    'div',
+    { class: 'subsection' },
+    el('h3', { class: 'subhead', text: 'С сервера' }),
+    el('p', {
+      class: 'text',
+      text:
+        'Введите мастер-пароль и код сохранения. Приложение покажет дату, ' +
+        'размер и число записей и спросит подтверждение перед заменой.',
+    }),
+    el(
+      'div',
+      { class: 'actions' },
+      button('Восстановить с сервера', {
+        kind: 'secondary',
+        onclick: () => app.navigate('restore'),
+      }),
+    ),
+  );
+  importBlock.append(serverImport);
 
   if (hasVault) {
     const csvImport = el(
-      'section',
-      { class: 'section' },
-      el('h2', { class: 'h2', text: 'Импорт CSV' }),
+      'div',
+      { class: 'subsection' },
+      el('h3', { class: 'subhead', text: 'Из CSV' }),
       el('p', {
         class: 'text',
         text:
@@ -233,7 +282,13 @@ export function renderTransfer(app) {
         el('div', { class: 'actions' }, disabled),
       );
     }
-    page.append(csvImport);
+    importBlock.append(csvImport);
+  }
+
+  page.append(importBlock);
+
+  if (sections.export) {
+    page.append(codeSection(app), persistenceSection(app));
   }
 
   app.cleanup = null;

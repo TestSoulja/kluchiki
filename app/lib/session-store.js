@@ -29,10 +29,12 @@ const RESTORED_SCREENS = new Set([
   'generator',
   'transfer',
   'erase',
-  'sync',
 ]);
 
+// Старое имя экрана «Синхронизация» из сохранённой сессии теперь ведёт на
+// общий экран «Экспорт, импорт и копия», а не в пустую историю.
 export function restoreScreen(name) {
+  if (name === 'sync') return 'transfer';
   return RESTORED_SCREENS.has(name) ? name : 'list';
 }
 

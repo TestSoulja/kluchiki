@@ -1,21 +1,18 @@
-// «Синхронизация»: копия зашифрованного файла на сервере (docs/sync-plan.md
-// §4.1, §4.7, §4.8, §5). Пароль нужен, чтобы вывести K: MK сеанса для этого
-// не годится, а из отпечатка или кода восстановления K не получается.
+// Копия на сервере и код сохранения (docs/sync-plan.md §4.1, §4.7, §4.8, §5).
+// Отдельного экрана «Синхронизация» больше нет: блоки живут на общем экране
+// «Экспорт, импорт и копия». Пароль нужен, чтобы вывести K: MK сеанса для
+// этого не годится, а из отпечатка или кода восстановления K не получается.
 
 import {
   el,
-  heading,
   button,
   textButton,
-  iconButton,
   banner,
   passwordField,
   labelFor,
   hint,
   checkbox,
-  focusHeading,
 } from './dom.js';
-import { backIcon } from './icons.js';
 import * as repo from '../lib/repo.js';
 import { randomBytes, toHex, utf8 } from '../../src/bytes.js';
 import { sha256 } from '../../src/kdf.js';
@@ -204,30 +201,52 @@ function showSyncCard(app, { code, mode }) {
   return new Promise((resolve) => {
     const formatted = groupSyncCode(code);
     const model = mode === 'new' ? CARD_NEW : CARD_SHOW;
+    // Код — цель нажатия: тап по нему копирует 26 символов без дефисов.
+    // tabindex="0" оставляет блок доступным с клавиатуры (Enter/Space).
     const block = el('div', {
       class: 'code',
       tabindex: '0',
-      role: 'group',
-      'aria-label': 'код сохранения, 26 символов',
+      role: 'button',
+      'aria-label': 'Скопировать код сохранения, 26 символов',
+      title: 'Скопировать код',
     });
     for (const group of formatted.split('-')) {
       block.append(el('span', { class: 'code-cell', text: group }));
     }
 
     const copy = button('Скопировать', { kind: 'secondary' });
-    const copyAction = async () => {
+    let fallback = false;
+
+    async function copyCode() {
+      if (fallback) {
+        selectContents(block);
+        return;
+      }
       const ok = await app.clipboard.copy(
         code,
         'Код сохранения',
         'не удалось скопировать: выделите код и нажмите Ctrl+C',
       );
-      if (!ok) {
-        copy.textContent = 'Выделить код';
-        copy.removeEventListener('click', copyAction);
-        copy.addEventListener('click', () => selectContents(block));
+      if (ok) {
+        app.toast('Код скопирован');
+        return;
       }
-    };
-    copy.addEventListener('click', copyAction);
+      // Прежнее поведение: кнопка становится «Выделить код».
+      fallback = true;
+      copy.textContent = 'Выделить код';
+    }
+
+    copy.addEventListener('click', () => {
+      void copyCode();
+    });
+    block.addEventListener('click', () => {
+      void copyCode();
+    });
+    block.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      void copyCode();
+    });
 
     const actions = el('div', { class: 'dialog-actions' });
     actions.append(copy);
@@ -286,8 +305,11 @@ function showSyncCard(app, { code, mode }) {
 
     document.body.append(dialog);
     dialog.showModal();
-    if (agree) agree.focus();
-    else copy.focus();
+    // Фокус на самом коде и прокрутка в начало: заголовок и все 26 символов
+    // видны сразу. Чекбокс не фокусируем — иначе браузер прокручивает
+    // модалку вниз и код уходит за верх (баг 0.9.0).
+    block.focus();
+    dialog.scrollTop = 0;
   });
 }
 
@@ -370,24 +392,9 @@ function readStoredCode(app) {
   }
 }
 
-export function renderSync(app) {
-  if (!app.session) {
-    app.reset('unlock');
-    return;
-  }
-  const page = el('div', { class: 'page page-narrow' });
-  const back = iconButton('Назад к записям', '', () => app.back());
-  back.replaceChildren(backIcon());
-  page.append(
-    el(
-      'div',
-      { class: 'screen-header' },
-      back,
-      heading('Синхронизация'),
-      el('span', { class: 'header-spacer' }),
-    ),
-  );
-
+// Блок «Копия на сервере» для общего экрана. Вся работа с сетью и
+// подтверждениями остаётся здесь: transfer только ставит блок на страницу.
+export function serverCopySection(app) {
   const message = el('div', { class: 'banner-slot' });
   const statusLine = el('p', {
     class: 'hint',
@@ -417,7 +424,7 @@ export function renderSync(app) {
       app.reset('unlock');
       return;
     }
-    if (app.screen !== 'sync') return;
+    if (app.screen !== 'transfer') return;
     clearError();
     const text =
       typeof app.vaultText === 'string'
@@ -451,13 +458,13 @@ export function renderSync(app) {
     async function retryOrStop(text, label) {
       setBusy(false);
       statusLine.textContent = idleText(app);
-      if (app.screen !== 'sync') return;
+      if (app.screen !== 'transfer') return;
       const retry = await showRetryDialog(text, label);
       if (retry) await runUpload(context);
     }
 
     async function put(etag) {
-      if (app.screen !== 'sync') return;
+      if (app.screen !== 'transfer') return;
       setBusy(true);
       statusLine.textContent = 'Отправляем…';
       const result = await syncPut({
@@ -476,8 +483,8 @@ export function renderSync(app) {
         await remember(app, 'sync.lastETag', etagHash(result.etag) || bodyHash);
         await remember(app, 'sync.lastUploadSeq', seq + 1);
         setBusy(false);
-        if (app.screen === 'sync') {
-          app.replace('sync');
+        if (app.screen === 'transfer') {
+          app.replace('transfer');
           await showCloseDialog(
             'Копия сохранена',
             savedText({ at, size: body.length, etag: result.etag }),
@@ -485,7 +492,7 @@ export function renderSync(app) {
         }
         // Для старого хранилища persist() просят после первого успешного
         // PUT; для нового он уже спрошен при показе кода (§4.7).
-        if (app.screen === 'sync') await ensurePersistence(app);
+        if (app.screen === 'transfer') await ensurePersistence(app);
         return;
       }
       if (result.status === 412) {
@@ -522,7 +529,7 @@ export function renderSync(app) {
     }
 
     const head = await syncHead({ id: keys.id, token: keys.token });
-    if (app.screen !== 'sync') return;
+    if (app.screen !== 'transfer') return;
     if (head.status === 0) {
       await retryOrStop(P4_TEXT, 'Повторить');
       return;
@@ -636,9 +643,32 @@ export function renderSync(app) {
     await runUpload({ password, sBytes: stored.bytes });
   }
 
+  save.addEventListener('click', () => {
+    void saveOnline();
+  });
+
+  return el(
+    'div',
+    { class: 'subsection' },
+    el('h3', { class: 'subhead', text: 'Копия на сервере' }),
+    statusLine,
+    message,
+    el('div', { class: 'actions' }, save),
+    hint(
+      'Перед отправкой приложение проверяет, есть ли копия на сервере. ' +
+        'Без сети ничего не отправляется и на устройстве не меняется.',
+    ),
+  );
+}
+
+// Блок «Код сохранения»: показ только после мастер-пароля.
+export function codeSection(app) {
   async function openCard() {
-    clearError();
-    if (!passwordSlot) {
+    if (!app.session) {
+      app.reset('unlock');
+      return;
+    }
+    if (!app.vault.slots.some((slot) => slot.kind === 'password')) {
       await showCloseDialog(
         'Код сохранения',
         'В файле нет способа входа паролем: код сохранения недоступен.',
@@ -662,10 +692,23 @@ export function renderSync(app) {
     await showSyncCard(app, { code: stored.code, mode: 'show' });
   }
 
-  save.addEventListener('click', () => {
-    void saveOnline();
-  });
+  return el(
+    'section',
+    { class: 'section' },
+    el('h2', { class: 'h2', text: 'Код сохранения' }),
+    el(
+      'div',
+      { class: 'actions' },
+      textButton('Показать код сохранения', () => {
+        void openCard();
+      }),
+    ),
+    hint('Перед показом кода приложение просит мастер-пароль.'),
+  );
+}
 
+// Блок «Хранение в браузере»: то же, что раньше на экране синхронизации.
+export function persistenceSection(app) {
   const state = persistenceState(app.settings);
   const install = el('a', {
     class: 'btn btn-secondary',
@@ -674,46 +717,11 @@ export function renderSync(app) {
     rel: 'noopener',
     text: 'Как добавить на экран «Домой»',
   });
-
-  page.append(
-    el('p', {
-      class: 'text',
-      text:
-        'Зашифрованная копия файла на сервере. Код сохранения вместе с ' +
-        'мастер-паролем указывает на неё на другом устройстве; без пароля ' +
-        'код бесполезен.',
-    }),
-    message,
-    el(
-      'section',
-      { class: 'section' },
-      el('h2', { class: 'h2', text: 'Копия на сервере' }),
-      statusLine,
-      el('div', { class: 'actions' }, save),
-      hint(
-        'Перед отправкой приложение проверяет, есть ли копия на сервере. ' +
-          'Без сети ничего не отправляется и на устройстве не меняется.',
-      ),
-    ),
-    el(
-      'section',
-      { class: 'section' },
-      el('h2', { class: 'h2', text: 'Код сохранения' }),
-      el('div', { class: 'actions' }, textButton('Код сохранения', () => {
-        void openCard();
-      })),
-      hint('Перед показом кода приложение просит мастер-пароль.'),
-    ),
-    el(
-      'section',
-      { class: 'section' },
-      el('h2', { class: 'h2', text: 'Хранение в браузере' }),
-      el('p', { class: 'hint', text: `Сейчас: ${state.text}.` }),
-      el('div', { class: 'actions' }, install),
-    ),
+  return el(
+    'section',
+    { class: 'section' },
+    el('h2', { class: 'h2', text: 'Хранение в браузере' }),
+    el('p', { class: 'hint', text: `Сейчас: ${state.text}.` }),
+    el('div', { class: 'actions' }, install),
   );
-
-  app.cleanup = null;
-  app.root.replaceChildren(page);
-  focusHeading(page);
 }

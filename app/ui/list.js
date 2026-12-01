@@ -49,8 +49,7 @@ export function renderList(app, props = {}) {
     menu('Ещё', [
       { label: 'Когда записи пропадут', run: () => app.navigate('loss') },
       { label: 'Способы входа', run: () => app.navigate('slots') },
-      { label: 'Экспорт и импорт', run: () => app.navigate('transfer') },
-    { label: 'Синхронизация', run: () => app.navigate('sync') },
+      { label: 'Экспорт, импорт и копия', run: () => app.navigate('transfer') },
       { label: 'Стереть всё', run: () => app.navigate('erase') },
       { label: 'Заблокировать', run: () => app.lock('manual') },
     ]),
@@ -209,7 +208,7 @@ export function renderList(app, props = {}) {
       el(
         'div',
         { class: 'actions' },
-        textButton('Экспорт и импорт', () => app.navigate('transfer')),
+        textButton('Экспорт, импорт и копия', () => app.navigate('transfer')),
       ),
     );
   }

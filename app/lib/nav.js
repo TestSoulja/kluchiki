@@ -21,6 +21,14 @@ function asProps(props) {
   return props !== null && typeof props === 'object' ? props : {};
 }
 
+// Прежний адрес отдельного экрана «Синхронизация» теперь открывает общий
+// «Экспорт, импорт и копия». Возвращает null, если адрес не про экран.
+export function screenFromHash(hash) {
+  const name = String(hash ?? '').replace(/^#\/?/, '');
+  if (name === 'sync' || name === 'transfer') return 'transfer';
+  return null;
+}
+
 // onFallback зовётся, когда back() нажимают на корневом экране: истории
 // выше нет, и решение остаётся за приложением.
 export function createNav({ history, onFallback = null } = {}) {
