@@ -5,7 +5,7 @@
 // Имя кэша — единственный номер версии в приложении. Новый файл в app/
 // обязан попасть в SHELL, иначе tests/guard.test.mjs падает.
 
-const CACHE_NAME = 'kluchiki-shell-10';
+const CACHE_NAME = 'kluchiki-shell-14';
 
 const SHELL = [
   './',
@@ -27,8 +27,11 @@ const SHELL = [
   './app/lib/passkey.js',
   './app/lib/recovery.js',
   './app/lib/repo.js',
+  './app/lib/restore.js',
   './app/lib/search.js',
   './app/lib/session-store.js',
+  './app/lib/sync-net.js',
+  './app/lib/sync.js',
   './app/lib/unlock-order.js',
   './app/ui/card.js',
   './app/ui/create.js',
@@ -41,7 +44,9 @@ const SHELL = [
   './app/ui/loss.js',
   './app/ui/passkey.js',
   './app/ui/recovery.js',
+  './app/ui/restore.js',
   './app/ui/slots.js',
+  './app/ui/sync.js',
   './app/ui/transfer.js',
   './app/ui/unlock.js',
   './src/aead.js',
@@ -49,6 +54,7 @@ const SHELL = [
   './src/canonical.js',
   './src/kdf.js',
   './src/slots.js',
+  './src/sync-keys.js',
   './src/vault.js',
   './app/icons/icon-192.png',
   './app/icons/icon-512.png',

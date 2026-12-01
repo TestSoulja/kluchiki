@@ -895,6 +895,21 @@ summary.icon-btn::-webkit-details-marker {
   font: 400 16px/1.55 var(--font-text);
 }
 
+.dialog-text + .dialog-text {
+  margin-top: 12px;
+}
+
+/* Код сохранения: длинный текст и код из 26 символов. */
+.dialog.dialog-card {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+}
+
+.dialog-pre {
+  white-space: pre-line;
+}
+
 .dialog-form {
   margin: 0;
 }

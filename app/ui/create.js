@@ -87,6 +87,13 @@ export function renderCreate(app, props = {}) {
     },
   );
   importLink.addEventListener('click', () => app.navigate('transfer'));
+  const restoreLink = el('button', {
+    type: 'button',
+    class: 'btn btn-text',
+    text: 'У меня есть копия на сервере',
+    disabled: noStorage,
+  });
+  restoreLink.addEventListener('click', () => app.navigate('restore'));
 
   const footer = el('p', {
     class: 'hint',
@@ -116,6 +123,7 @@ export function renderCreate(app, props = {}) {
     agreeLabel,
     el('div', { class: 'actions' }, submit),
     importLink,
+    restoreLink,
     footer,
   );
 

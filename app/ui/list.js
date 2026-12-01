@@ -50,6 +50,7 @@ export function renderList(app, props = {}) {
       { label: 'Когда записи пропадут', run: () => app.navigate('loss') },
       { label: 'Способы входа', run: () => app.navigate('slots') },
       { label: 'Экспорт и импорт', run: () => app.navigate('transfer') },
+    { label: 'Синхронизация', run: () => app.navigate('sync') },
       { label: 'Стереть всё', run: () => app.navigate('erase') },
       { label: 'Заблокировать', run: () => app.lock('manual') },
     ]),

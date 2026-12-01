@@ -29,6 +29,7 @@ const RESTORED_SCREENS = new Set([
   'generator',
   'transfer',
   'erase',
+  'sync',
 ]);
 
 export function restoreScreen(name) {

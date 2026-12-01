@@ -385,6 +385,9 @@ export function renderUnlock(app, props = {}) {
     }),
   );
   page.append(
+    textButton('Восстановить с сервера', () => app.navigate('restore')),
+  );
+  page.append(
     textButton('Импортировать файл', () => app.navigate('transfer')),
   );
   page.append(

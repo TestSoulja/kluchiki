@@ -27,6 +27,8 @@ import { renderTransfer } from './ui/transfer.js';
 import { renderCsv } from './ui/csv.js';
 import { renderErase } from './ui/erase.js';
 import { renderLoss } from './ui/loss.js';
+import { renderSync } from './ui/sync.js';
+import { renderRestore } from './ui/restore.js';
 import { el } from './ui/dom.js';
 import { createNav } from './lib/nav.js';
 
@@ -43,6 +45,8 @@ const SCREENS = {
   csv: renderCsv,
   erase: renderErase,
   loss: renderLoss,
+  sync: renderSync,
+  restore: renderRestore,
 };
 
 const TOAST_MS = 5000;
@@ -123,9 +127,16 @@ const app = {
       return this.reset('list');
     }
     if (
-      ['card', 'slots', 'erase', 'generator', 'csv', 'loss'].includes(
-        this.screen,
-      )
+      [
+        'card',
+        'slots',
+        'erase',
+        'generator',
+        'csv',
+        'loss',
+        'sync',
+        'restore',
+      ].includes(this.screen)
     ) {
       if (this.session) return this.reset('list');
       return this.reset(this.vault ? 'unlock' : 'create');

@@ -112,6 +112,22 @@ export function removeSlotFrom(vault, id) {
   return removeSlot(vault, id);
 }
 
+// Проверка мастер-пароля для действий, которым нужен сам пароль, а не MK:
+// синхронизация выводит K из пароля (docs/sync-plan.md §5.1).
+export async function verifyMasterPassword(vault, masterKey, password) {
+  const slot = vault.slots.find((candidate) => candidate.kind === 'password');
+  if (!slot) return false;
+  let unwrapped;
+  try {
+    unwrapped = await unwrapMasterKey(slot, password);
+  } catch {
+    return false;
+  }
+  const same = bytesEqual(unwrapped, masterKey);
+  unwrapped.fill(0);
+  return same;
+}
+
 export async function changeMasterPassword(vault, masterKey, current, next) {
   const slot = vault.slots.find((candidate) => candidate.kind === 'password');
   if (!slot) throw new Error('слота пароля нет');
