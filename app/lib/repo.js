@@ -112,6 +112,20 @@ export function removeSlotFrom(vault, id) {
   return removeSlot(vault, id);
 }
 
+// Выпуск нового кода вместо старого (docs/ui.md §5.5): слот recovery
+// удаляется и создаётся заново тем же addRecoverySlot, что при создании.
+// Другие слоты не трогаются; файл пишет вызывающий — одной записью вместе
+// с подтверждением нового кода.
+export async function replaceRecoverySlot(vault, masterKey) {
+  const old = vault.slots.find((slot) => slot.kind === 'recovery');
+  if (!old) {
+    throw new Error('replaceRecoverySlot: в файле нет кода восстановления');
+  }
+  const added = await addRecoverySlot(removeSlot(vault, old.id), masterKey);
+  const slot = added.vault.slots.find((candidate) => candidate.kind === 'recovery');
+  return { vault: added.vault, code: added.code, slot, replacedId: old.id };
+}
+
 // Проверка мастер-пароля для действий, которым нужен сам пароль, а не MK:
 // синхронизация выводит K из пароля (docs/sync-plan.md §5.1).
 export async function verifyMasterPassword(vault, masterKey, password) {

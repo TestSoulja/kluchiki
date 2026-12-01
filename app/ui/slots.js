@@ -143,23 +143,25 @@ export function renderSlots(app, props = {}) {
   async function confirmAndSave(
     slotCount,
     focusId,
-    { stayOnCancel = false, recoveryConfirmed, render = true } = {},
+    { stayOnCancel = false, recoveryConfirmed, render = true, skipConfirm = false } = {},
   ) {
-    const confirmed = await dialogConfirm({
-      title: 'Смена набора способов входа',
-      text:
-        `В файл будет записан новый набор способов входа: ${slotCount} шт. ` +
-        'Остальные записи не меняются',
-      confirmLabel: 'Записать',
-      cancelLabel: 'Отмена',
-    });
-    if (!confirmed) {
-      // Экран кода при отмене остаётся на месте: уводить на список нельзя,
-      // иначе код пропал бы, а слот остался бы в памяти.
-      if (!stayOnCancel) {
-        app.replace('slots', { focusSlotId: focusId, memoryOnly: true });
+    if (!skipConfirm) {
+      const confirmed = await dialogConfirm({
+        title: 'Смена набора способов входа',
+        text:
+          `В файл будет записан новый набор способов входа: ${slotCount} шт. ` +
+          'Остальные записи не меняются',
+        confirmLabel: 'Записать',
+        cancelLabel: 'Отмена',
+      });
+      if (!confirmed) {
+        // Экран кода при отмене остаётся на месте: уводить на список нельзя,
+        // иначе код пропал бы, а слот остался бы в памяти.
+        if (!stayOnCancel) {
+          app.replace('slots', { focusSlotId: focusId, memoryOnly: true });
+        }
+        return false;
       }
-      return false;
     }
     // Отметка «код записан» едет в файл тем же сохранением, что и набор.
     await app.saveEntries(entries, { acceptSlotSet: true, recoveryConfirmed });
@@ -309,6 +311,67 @@ export function renderSlots(app, props = {}) {
       });
     },
   });
+  // Старый код в файле не восстанавливается, поэтому вместо подсказки
+  // «повторно не показывается» — выпуск нового: старый слот удаляется,
+  // новый создаётся тем же addRecoverySlot и пишется одной записью.
+  const releaseRecovery = button('Выпустить новый код восстановления', {
+    kind: 'secondary',
+    onclick: async () => {
+      const old = app.vault.slots.find((slot) => slot.kind === 'recovery');
+      if (!old) return;
+      const confirmed = await dialogConfirm({
+        title: 'Новый код восстановления',
+        text:
+          'Старый код перестанет подходить. Новый покажется один раз: ' +
+          'запишите его. Остальные способы входа не изменятся. Продолжить?',
+        confirmLabel: 'Выпустить',
+        cancelLabel: 'Отмена',
+      });
+      if (!confirmed) return;
+      releaseRecovery.disabled = true;
+      const before = app.vault;
+      let replaced;
+      try {
+        replaced = await repo.replaceRecoverySlot(before, app.session.masterKey);
+      } catch (error) {
+        releaseRecovery.disabled = false;
+        showError(`код не заменён, старый действует: ${app.describeError(error)}`);
+        return;
+      }
+      // В памяти держим новый набор, но файл пишем одной записью ниже.
+      app.setVault(replaced.vault);
+      const confirmedIds = normalizeRecoveryConfirmed(
+        [
+          ...app.session.recoveryConfirmed.filter((id) => id !== old.id),
+          replaced.slot.id,
+        ],
+        replaced.vault.slots,
+      );
+      try {
+        await confirmAndSave(replaced.vault.slots.length, replaced.slot.id, {
+          recoveryConfirmed: confirmedIds,
+          render: false,
+          skipConfirm: true,
+        });
+      } catch (error) {
+        // Запись сорвалась: в памяти и в файле остаётся старый слот.
+        app.setVault(before);
+        releaseRecovery.disabled = false;
+        showError(
+          'код не заменён, старый действует: не удалось записать файл ' +
+            `(${app.describeError(error)})`,
+        );
+        return;
+      }
+      app.navigate('recovery', {
+        code: replaced.code,
+        next: 'slots',
+        first: true,
+        renewed: true,
+        unsavedCode: true,
+      });
+    },
+  });
   const addPrf = button('Добавить отпечаток', {
     kind: 'secondary',
     onclick: async () => {
@@ -349,9 +412,11 @@ export function renderSlots(app, props = {}) {
     addKeyfile.disabled = true;
     addRecovery.disabled = true;
     addPrf.disabled = true;
+    // Замена кода число способов не меняет, поэтому доступна и на пределе.
+    if (hasRecovery) addRow.append(releaseRecovery);
   } else {
     addRow.append(addPassword, addKeyfile);
-    if (hasRecovery) addRow.append(hint('код уже создан; повторно он не показывается'));
+    if (hasRecovery) addRow.append(releaseRecovery);
     else addRow.append(addRecovery);
     if (hasPrf) addRow.append(hint('отпечаток уже добавлен; удалите его, чтобы добавить другой'));
     else addRow.append(addPrf);

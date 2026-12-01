@@ -37,6 +37,19 @@ export function renderRecovery(app, props = {}) {
     block.append(el('span', { class: 'code-cell', text: group }));
   }
 
+  // Выпуск нового кода заменяет старый слот: копия на сервере, если она
+  // есть, сделана со старым способом. Сохранить заново — решение человека,
+  // автоматически сохранение не запускается.
+  const renewedNote =
+    props.renewed === true
+      ? el('p', {
+          class: 'hint',
+          text:
+            'Копия на сервере, если она есть, сделана со старым способом. ' +
+            'Сохраните онлайн заново.',
+        })
+      : null;
+
   const copied = el('p', { class: 'hint', hidden: true });
   const copyButton = button('Копировать код', { kind: 'secondary' });
   copyButton.addEventListener('click', async () => {
@@ -180,7 +193,11 @@ export function renderRecovery(app, props = {}) {
         await rereadFromFile();
       }
       clearCode();
-      app.toast('код не добавлен; хранилище прочитано из файла заново');
+      app.toast(
+        props.renewed === true
+          ? 'новый код не записан; хранилище прочитано из файла заново'
+          : 'код не добавлен; хранилище прочитано из файла заново',
+      );
       // Возвращаемся на экран, откуда пришли: список после создания или
       // слоты, если код добавляли оттуда.
       app.back();
@@ -196,6 +213,7 @@ export function renderRecovery(app, props = {}) {
     'form',
     { class: 'form', novalidate: true },
     block,
+    ...(renewedNote ? [renewedNote] : []),
     el('div', { class: 'actions' }, copyButton, selectButton),
     agreeLabel,
     warning,
