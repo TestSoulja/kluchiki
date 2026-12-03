@@ -189,6 +189,13 @@ export function renderCreate(app, props = {}) {
       app.vaultText = created.text;
       app.vault = created.vault;
       app.vaultLoadError = null;
+      // Новое хранилище — новый идентификатор: старый пинкод к нему не
+      // относится и удаляется.
+      try {
+        await app.writeSetting('pin', undefined);
+      } catch {
+        delete app.settings.pin;
+      }
       app.startSession(created.vault, {
         masterKey: created.masterKey,
         entries: [],

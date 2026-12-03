@@ -13,10 +13,19 @@ import {
 import { backIcon } from './icons.js';
 import { isEraseConfirmed } from '../lib/erase.js';
 import { CLEAR_REFUSED } from '../lib/clipboard.js';
+import { pinGateNeeded, renderPinGate } from './pin.js';
 
 export function renderErase(app) {
   if (!app.session) {
     app.reset('unlock');
+    return;
+  }
+  if (pinGateNeeded(app)) {
+    renderPinGate(app, {
+      text:
+        '«Стереть всё» требует мастер-пароля: сессия открыта пинкодом. ' +
+        'Введите мастер-пароль, чтобы продолжить.',
+    });
     return;
   }
   const page = el('div', { class: 'page page-narrow' });

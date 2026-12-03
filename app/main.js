@@ -27,6 +27,7 @@ import { renderTransfer } from './ui/transfer.js';
 import { renderCsv } from './ui/csv.js';
 import { renderErase } from './ui/erase.js';
 import { renderLoss } from './ui/loss.js';
+import { renderRescue } from './ui/rescue.js';
 import { renderRestore } from './ui/restore.js';
 import { el } from './ui/dom.js';
 import { createNav, screenFromHash } from './lib/nav.js';
@@ -44,6 +45,7 @@ const SCREENS = {
   csv: renderCsv,
   erase: renderErase,
   loss: renderLoss,
+  rescue: renderRescue,
   restore: renderRestore,
 };
 
@@ -132,6 +134,7 @@ const app = {
         'generator',
         'csv',
         'loss',
+        'rescue',
         'restore',
       ].includes(this.screen)
     ) {
@@ -162,12 +165,18 @@ const app = {
     }, TOAST_MS);
   },
 
-  startSession(vault, opened) {
+  startSession(vault, opened, options = {}) {
     this.vault = vault;
     this.session = repo.makeSession(vault, opened.masterKey, opened);
     if (Array.isArray(opened.slotIds)) {
       this.session.slotIds = [...opened.slotIds];
     }
+    const slotKind = opened.slot && opened.slot.kind;
+    this.session.unlockedBy =
+      options.unlockedBy ?? (typeof slotKind === 'string' ? slotKind : 'password');
+    // Пинкод — не мастер-пароль: действия, которые меняют способы входа или
+    // выгружают данные, требуют пароль и помечают сессию после проверки.
+    this.session.masterConfirmed = options.masterConfirmed === true;
     this.session.slotSetMismatch =
       opened.slotSetMismatch ?? repo.compareSlotSets(vault, this.session.slotIds);
     // Файлы, записанные до 0.2.3, не помнят подтверждение кода: один раз
@@ -214,6 +223,8 @@ const app = {
       recoveryConfirmedFromSetting:
         this.session.recoveryConfirmedFromSetting === true,
       slotSetMismatch: this.session.slotSetMismatch,
+      unlockedBy: this.session.unlockedBy ?? 'password',
+      masterConfirmed: this.session.masterConfirmed === true,
       screen: this.screen,
     });
     if (saved) this.sessionWriteAt = Date.now();
@@ -557,6 +568,8 @@ async function boot() {
     });
     app.session.recoveryConfirmedFromSetting =
       entry.recoveryConfirmedFromSetting === true;
+    app.session.unlockedBy = entry.unlockedBy ?? 'password';
+    app.session.masterConfirmed = entry.masterConfirmed === true;
     app.lastActivity = entry.lastActivity;
     app.reset(restoreScreen(entry.screen));
     return;

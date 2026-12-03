@@ -11,7 +11,7 @@ import {
   focusHeading,
 } from './dom.js';
 import * as repo from '../lib/repo.js';
-import { parseRecoveryCode, prfSalt } from '../../src/slots.js';
+import { prfSalt } from '../../src/slots.js';
 import { orderSlots, pickDefaultSlot } from '../lib/unlock-order.js';
 import {
   evaluatePrf,
@@ -19,8 +19,20 @@ import {
   prfAddressError,
   PASSKEY_MESSAGES,
 } from '../lib/passkey.js';
+import { PIN_MESSAGES, readPinRecord, recordAfterPinAttempt } from '../lib/pin.js';
+import { pinInput, pinKeypad } from './pin.js';
 
 const SLOT_KIND_LABEL = repo.SLOT_LABELS;
+const PIN_ENTRY = 'pin';
+
+// Пинкод показывается, только если он есть на устройстве и в файле есть
+// слот мастер-пароля: без пароля пинкод нечем вернуть и нечем сменить.
+function usablePinRecord(app) {
+  const record = readPinRecord(app.settings.pin);
+  if (record === null) return null;
+  if (!app.vault.slots.some((slot) => slot.kind === 'password')) return null;
+  return record;
+}
 
 function slotStatus(app, slot) {
   if (app.settings[`lost.${slot.id}`] === true) return 'потерян';
@@ -55,21 +67,163 @@ export function renderUnlock(app, props = {}) {
   page.append(
     el('p', {
       class: 'subtitle',
-      text: `Способов входа: ${slots.length}`,
+      text: 'Быстрый вход: мастер-пароль, отпечаток или пинкод',
     }),
   );
 
   const lost = (slot) => app.settings[`lost.${slot.id}`] === true;
   const hostname = window.location.hostname;
+  const pinRecord = usablePinRecord(app);
+  const ordered = orderSlots(slots, { hostname, isLost: lost });
+  const prfFirst =
+    ordered.length > 0 &&
+    ordered[0].kind === 'prf' &&
+    slotStatus(app, ordered[0]) === 'работает'
+      ? ordered[0]
+      : null;
+  const passwordSlot = slots.find((slot) => slot.kind === 'password');
   let selected;
   if (Object.prototype.hasOwnProperty.call(props, 'selectedId')) {
     selected = props.selectedId;
+  } else if (prfFirst) {
+    selected = prfFirst.id;
+  } else if (pinRecord !== null) {
+    selected = PIN_ENTRY;
   } else {
     selected = pickDefaultSlot(slots, { hostname, isLost: lost });
   }
   let focusTarget = null;
 
-  for (const slot of orderSlots(slots, { hostname, isLost: lost })) {
+  // Порядок: отпечаток → пинкод → мастер-пароль. Код восстановления и
+  // файл-ключ живут в разделе «Восстановление» и здесь не показываются.
+  const entries = [];
+  if (prfFirst) entries.push(prfFirst);
+  if (pinRecord !== null) entries.push(PIN_ENTRY);
+  for (const slot of ordered) {
+    if (slot === prfFirst) continue;
+    if (slot.kind !== 'password' && slot.kind !== 'prf') continue;
+    entries.push(slot);
+  }
+
+  for (const entry of entries) {
+    if (entry === PIN_ENTRY) {
+      const row = el(
+        'button',
+        {
+          type: 'button',
+          class: `slot-row${selected === PIN_ENTRY ? ' is-open' : ''}`,
+          'aria-expanded': selected === PIN_ENTRY ? 'true' : 'false',
+          'aria-controls': 'slot-panel-pin',
+        },
+        el(
+          'span',
+          { class: 'slot-main' },
+          el('span', { class: 'slot-label', text: 'Пинкод' }),
+          el('span', { class: 'slot-sub', text: '4 цифры, только на этом устройстве' }),
+        ),
+        el('span', { class: 'chevron', text: '›' }),
+      );
+      row.addEventListener('click', () => {
+        app.replace('unlock', {
+          ...props,
+          selectedId: selected === PIN_ENTRY ? null : PIN_ENTRY,
+        });
+      });
+
+      const panel = el('div', {
+        class: 'slot-panel pin-panel',
+        id: 'slot-panel-pin',
+        hidden: selected !== PIN_ENTRY,
+      });
+      const error = el('p', { class: 'error', role: 'alert', hidden: true });
+      let busy = false;
+      const submit = button('Войти');
+      submit.disabled = true;
+      const api = pinInput({
+        id: 'unlock-pin-input',
+        label: 'Пинкод',
+        onChange: (length) => {
+          submit.disabled = length !== 4;
+          if (length > 0) error.hidden = true;
+        },
+        onComplete: (pin) => {
+          void submitPin(pin);
+        },
+      });
+      const keypad = pinKeypad({
+        onDigit: (digit) => api.insert(digit),
+        onBackspace: () => api.backspace(),
+        onClear: () => api.clear(),
+      });
+      const form = el(
+        'form',
+        { class: 'pin-form', novalidate: true },
+        api.cells,
+        api.hint,
+        error,
+        el('div', { class: 'actions' }, submit),
+        keypad,
+      );
+
+      async function submitPin(pin) {
+        if (busy) return;
+        busy = true;
+        const record = readPinRecord(app.settings.pin);
+        if (record === null) {
+          busy = false;
+          return;
+        }
+        try {
+          const opened = await repo.unlockWithPin(app.vault, record, pin);
+          try {
+            await app.writeSetting('pin', { ...record, attempts: 0 });
+          } catch {
+            app.settings.pin = { ...record, attempts: 0 };
+          }
+          app.startSession(app.vault, opened, { unlockedBy: 'pin' });
+          app.reset('list');
+        } catch {
+          // Неверный пинкод: тряска и очистка, без подсказок о значении.
+          api.clear();
+          api.shake();
+          const next = recordAfterPinAttempt(record, false);
+          if (next === null) {
+            try {
+              await app.writeSetting('pin', undefined);
+            } catch {
+              delete app.settings.pin;
+            }
+            app.replace('unlock', {
+              message: PIN_MESSAGES.removed,
+              selectedId: passwordSlot ? passwordSlot.id : undefined,
+            });
+            return;
+          }
+          try {
+            await app.writeSetting('pin', next);
+          } catch {
+            app.settings.pin = next;
+          }
+          busy = false;
+          api.focus();
+        }
+      }
+
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (api.value().length === 4) void submitPin(api.value());
+      });
+      submit.addEventListener('click', () => {
+        if (api.value().length === 4) void submitPin(api.value());
+      });
+
+      panel.append(form);
+      page.append(row, panel);
+      if (selected === PIN_ENTRY) focusTarget = api.input;
+      continue;
+    }
+
+    const slot = entry;
     const status = slotStatus(app, slot);
     const available = status === 'работает';
     const panelId = `slot-panel-${slot.id}`;
@@ -146,60 +300,6 @@ export function renderUnlock(app, props = {}) {
           error.hidden = false;
           error.textContent =
             'не удалось расшифровать: пароль не подходит или файл изменён';
-          submit.disabled = false;
-          submit.textContent = 'Разблокировать';
-          input.focus();
-        }
-      });
-      panel.append(form);
-      if (selected === slot.id) focusTarget = input;
-    } else if (slot.kind === 'recovery') {
-      const inputId = `unlock-recovery-${slot.id}`;
-      const input = el('input', {
-        id: inputId,
-        class: 'input',
-        type: 'text',
-        autocomplete: 'off',
-        autocapitalize: 'characters',
-        spellcheck: 'false',
-        placeholder: 'XXXX-XXXX-XXXX-XXXX',
-      });
-      const error = el('p', { class: 'error', role: 'alert', hidden: true });
-      const submit = button('Разблокировать', { type: 'submit' });
-      const form = el(
-        'form',
-        { class: 'inline-form', novalidate: true },
-        el('div', { class: 'field' }, labelFor(inputId, 'Код восстановления'), input, error),
-        submit,
-      );
-      form.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        let secret;
-        try {
-          secret = parseRecoveryCode(input.value);
-        } catch {
-          error.hidden = false;
-          error.textContent =
-            'не удалось расшифровать: код не подходит или файл изменён';
-          input.focus();
-          return;
-        }
-        submit.disabled = true;
-        submit.textContent = 'Расшифровываем…';
-        try {
-          const opened = await repo.unlockWith(app.vault, {
-            kind: 'recovery',
-            secret,
-            slotId: slot.id,
-          });
-          input.value = '';
-          app.startSession(app.vault, opened);
-          app.reset('list');
-        } catch {
-          input.value = '';
-          error.hidden = false;
-          error.textContent =
-            'не удалось расшифровать: код не подходит или файл изменён';
           submit.disabled = false;
           submit.textContent = 'Разблокировать';
           input.focus();
@@ -298,74 +398,6 @@ export function renderUnlock(app, props = {}) {
       });
       panel.append(panelBox);
       if (selected === slot.id) focusTarget = submit;
-    } else if (slot.kind === 'keyfile') {
-      const error = el('p', { class: 'error', role: 'alert', hidden: true });
-      const chosen = el('p', { class: 'hint', text: 'файл-ключ не выбран' });
-      const fileInput = el('input', {
-        type: 'file',
-        class: 'file-input',
-        id: `unlock-key-${slot.id}`,
-      });
-      const pick = el(
-        'label',
-        { class: 'btn btn-secondary', for: fileInput.id, text: 'Выбрать файл-ключ' },
-      );
-      const submit = button('Разблокировать', { type: 'submit' });
-      submit.disabled = true;
-      let keyBytes = null;
-      fileInput.addEventListener('change', async () => {
-        const file = fileInput.files && fileInput.files[0];
-        if (!file) {
-          keyBytes = null;
-          chosen.textContent = 'файл-ключ не выбран';
-          submit.disabled = true;
-          return;
-        }
-        try {
-          keyBytes = new Uint8Array(await file.arrayBuffer());
-          chosen.textContent = `выбран файл: ${file.name}`;
-          submit.disabled = false;
-          error.hidden = true;
-        } catch {
-          keyBytes = null;
-          chosen.textContent = 'файл-ключ не выбран';
-          submit.disabled = true;
-          error.hidden = false;
-          error.textContent = 'не удалось прочитать файл-ключ';
-        }
-      });
-      const form = el(
-        'form',
-        { class: 'inline-form', novalidate: true },
-        el('div', { class: 'field' }, pick, fileInput, chosen, error),
-        submit,
-      );
-      form.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        if (!keyBytes) return;
-        submit.disabled = true;
-        submit.textContent = 'Расшифровываем…';
-        try {
-          const opened = await repo.unlockWith(app.vault, {
-            kind: 'keyfile',
-            secret: keyBytes,
-            slotId: slot.id,
-          });
-          app.startSession(app.vault, opened);
-          app.reset('list');
-        } catch {
-          error.hidden = false;
-          error.textContent =
-            'не удалось расшифровать: файл-ключ не подходит или файл изменён';
-          submit.disabled = false;
-          submit.textContent = 'Разблокировать';
-          fileInput.value = '';
-          keyBytes = null;
-          chosen.textContent = 'файл-ключ не выбран';
-        }
-      });
-      panel.append(form);
-      if (selected === slot.id) focusTarget = fileInput;
     } else {
       // Незнакомый слот: показать его можно, открыть — нет.
       panel.append(
@@ -376,13 +408,24 @@ export function renderUnlock(app, props = {}) {
     }
   }
 
+  if (pinRecord !== null && passwordSlot) {
+    page.append(
+      textButton('Ввести пароль', () =>
+        app.replace('unlock', { ...props, selectedId: passwordSlot.id }),
+      ),
+    );
+  }
+
   page.append(
     el('p', {
       class: 'text',
       text:
-        'Если способ потерян — выберите другой. Если потеряны все — код ' +
-        'восстановления; без кода данных нет',
+        'Если способ потерян — выберите другой. Код восстановления и ' +
+        'файл-ключ — в разделе «Восстановление»',
     }),
+  );
+  page.append(
+    textButton('Восстановление', () => app.navigate('rescue')),
   );
   page.append(
     textButton('Восстановить с сервера', () => app.navigate('restore')),

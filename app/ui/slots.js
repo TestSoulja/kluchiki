@@ -11,7 +11,6 @@ import {
   labelFor,
   hint,
   dialogConfirm,
-  downloadBlob,
   focusHeading,
 } from './dom.js';
 import { backIcon } from './icons.js';
@@ -22,8 +21,14 @@ import {
   setupPrfSlot,
   PASSKEY_MESSAGES,
 } from '../lib/passkey.js';
-import { needsRecoveryConfirmation, normalizeRecoveryConfirmed } from '../lib/recovery.js';
 import { MAX_SLOTS } from '../../src/slots.js';
+import { PIN_WARNING, readPinRecord, pinAttemptsLeft } from '../lib/pin.js';
+import {
+  askMasterPassword,
+  askPinSetup,
+  pinGateNeeded,
+  renderPinGate,
+} from './pin.js';
 
 const KIND_LABEL = repo.SLOT_LABELS;
 
@@ -111,6 +116,14 @@ export function renderSlots(app, props = {}) {
     app.reset('unlock');
     return;
   }
+  if (pinGateNeeded(app)) {
+    renderPinGate(app, {
+      text:
+        'Способы входа меняются только с мастер-паролем: сессия открыта ' +
+        'пинкодом. Введите мастер-пароль, чтобы продолжить.',
+    });
+    return;
+  }
   const page = el('div', { class: 'page' });
   const vault = app.vault;
   const slots = vault.slots;
@@ -182,7 +195,10 @@ export function renderSlots(app, props = {}) {
   }
 
   const list = el('div', { class: 'slot-list' });
-  for (const slot of slots) {
+  const visibleSlots = slots.filter(
+    (slot) => slot.kind === 'password' || slot.kind === 'prf',
+  );
+  for (const slot of visibleSlots) {
     const status = slotStatus(app, slot);
     const lost = status === 'потерян';
     const row = el('div', { class: 'slot-item', 'data-slot-id': slot.id });
@@ -210,6 +226,20 @@ export function renderSlots(app, props = {}) {
       const index = slots.findIndex((candidate) => candidate.id === slot.id);
       const focusId = rest[index] ? rest[index].id : rest[rest.length - 1]?.id;
       await confirmSlots(next.slots.length, focusId);
+      // Без слота пароля пинкод нечем проверить и нечем вернуть: запись
+      // устройства удаляется, а не остаётся обёрткой в никуда.
+      if (
+        slot.kind === 'password' &&
+        !next.slots.some((candidate) => candidate.kind === 'password') &&
+        readPinRecord(app.settings.pin) !== null
+      ) {
+        try {
+          await app.writeSetting('pin', undefined);
+        } catch {
+          delete app.settings.pin;
+        }
+        app.toast('пинкод удалён: без способа входа паролем он не работает');
+      }
     });
     remove.classList.add('slot-delete');
     remove.disabled = slots.length === 1;
@@ -241,22 +271,128 @@ export function renderSlots(app, props = {}) {
   }
   page.append(list);
 
-  if (needsRecoveryConfirmation({ slots }, app.session.recoveryConfirmed)) {
-    page.append(
-      el('p', {
-        class: 'hint hint-sm',
-        text:
-          'код этого способа не подтверждён: если вы его не записали, ' +
-          'удалите способ и добавьте новый',
-      }),
-    );
-  }
+  page.append(
+    hint(
+      'код восстановления и файл-ключ — в разделе «Восстановление»; ' +
+        'здесь остаются пароль, отпечаток и пинкод',
+    ),
+  );
 
   if (slots.length === 1) {
     page.append(
       hint('последний способ удалить нельзя: файл станет нечем открыть'),
     );
   }
+
+  // Пинкод — запись устройства, а не слот файла (docs/pin.md).
+  const pinSection = el(
+    'section',
+    { class: 'section' },
+    el('h2', { class: 'h2', text: 'Пинкод' }),
+    hint(PIN_WARNING),
+  );
+  const pinRecord = readPinRecord(app.settings.pin);
+
+  async function savePin(pin) {
+    const record = await repo.makePinRecord(
+      app.vault,
+      app.session.masterKey,
+      pin,
+    );
+    await app.writeSetting('pin', record);
+  }
+
+  const addPin = button('Добавить пинкод', {
+    kind: 'secondary',
+    onclick: async () => {
+      const setup = await askPinSetup(app, { mode: 'add' });
+      if (setup === null) return;
+      try {
+        await savePin(setup.pin);
+      } catch (error) {
+        showError(`не удалось добавить пинкод: ${app.describeError(error)}`);
+        return;
+      }
+      app.toast('пинкод добавлен');
+      app.replace('slots');
+    },
+  });
+
+  if (pinRecord !== null) {
+    const changePin = textButton('Сменить пинкод', async () => {
+      const setup = await askPinSetup(app, { mode: 'change' });
+      if (setup === null) return;
+      try {
+        await savePin(setup.pin);
+      } catch (error) {
+        showError(`не удалось сменить пинкод: ${app.describeError(error)}`);
+        return;
+      }
+      app.toast('пинкод изменён');
+      app.replace('slots');
+    });
+    const removePin = textButton('Удалить пинкод', async () => {
+      const confirmed = await dialogConfirm({
+        title: 'Удалить пинкод?',
+        text:
+          'Вход по пинкоду исчезнет с этого устройства. Мастер-пароль и ' +
+          'способы входа из файла останутся.',
+        confirmLabel: 'Удалить',
+        danger: true,
+      });
+      if (!confirmed) return;
+      const allowed = await askMasterPassword(app, {
+        title: 'Удалить пинкод',
+        text: 'Введите мастер-пароль, чтобы удалить пинкод с этого устройства.',
+        confirmLabel: 'Удалить пинкод',
+      });
+      if (!allowed) return;
+      try {
+        await app.writeSetting('pin', undefined);
+      } catch (error) {
+        showError(`не удалось удалить пинкод: ${app.describeError(error)}`);
+        return;
+      }
+      app.toast('пинкод удалён');
+      app.replace('slots');
+    });
+    removePin.classList.add('slot-delete');
+
+    pinSection.append(
+      el(
+        'div',
+        { class: 'slot-item', 'data-slot-id': 'pin' },
+        el(
+          'div',
+          { class: 'slot-head' },
+          el(
+            'div',
+            { class: 'slot-text' },
+            el('span', { class: 'slot-label', text: 'Пинкод из 4 цифр' }),
+            el('span', {
+              class: 'slot-id',
+              text: `осталось попыток: ${pinAttemptsLeft(pinRecord)}`,
+            }),
+          ),
+          el('span', { class: 'status-pill', text: 'на этом устройстве' }),
+        ),
+        el('div', { class: 'slot-actions' }, changePin, removePin),
+      ),
+      hint(
+        'хранится только в этом браузере, в файл не входит; после ' +
+          'исчерпания попыток удаляется',
+      ),
+    );
+  } else {
+    pinSection.append(
+      hint(
+        'быстрый вход на этом устройстве; в файл не входит и мастер-пароль ' +
+          'не заменяет',
+      ),
+      el('div', { class: 'actions' }, addPin),
+    );
+  }
+  page.append(pinSection);
 
   const addBlock = el('section', { class: 'section' }, el('h2', { class: 'h2', text: 'Добавить способ' }));
   const addRow = el('div', { class: 'actions' });
@@ -272,106 +408,7 @@ export function renderSlots(app, props = {}) {
       await confirmSlots(next.slots.length, added.id);
     },
   });
-  const addKeyfile = button('Добавить файл-ключ', {
-    kind: 'secondary',
-    onclick: async () => {
-      const added = await repo.addKeyfileSlot(vault, app.session.masterKey);
-      app.setVault(added.vault);
-      downloadBlob(
-        new Blob([added.key], { type: 'application/octet-stream' }),
-        'kluchiki.key',
-      );
-      const slot = added.vault.slots[added.vault.slots.length - 1];
-      await confirmSlots(added.vault.slots.length, slot.id);
-    },
-  });
-  const hasRecovery = slots.some((slot) => slot.kind === 'recovery');
   const hasPrf = slots.some((slot) => slot.kind === 'prf');
-  const addRecovery = button('Добавить код восстановления', {
-    kind: 'secondary',
-    onclick: async () => {
-      const added = await repo.addRecoverySlot(vault, app.session.masterKey);
-      app.setVault(added.vault);
-      const slot = added.vault.slots[added.vault.slots.length - 1];
-      app.navigate('recovery', {
-        code: added.code,
-        next: 'slots',
-        unsavedCode: true,
-        onContinue: async () => {
-          const confirmed = normalizeRecoveryConfirmed(
-            [...app.session.recoveryConfirmed, slot.id],
-            added.vault.slots,
-          );
-          return confirmAndSave(added.vault.slots.length, slot.id, {
-            stayOnCancel: true,
-            recoveryConfirmed: confirmed,
-            render: false,
-          });
-        },
-      });
-    },
-  });
-  // Старый код в файле не восстанавливается, поэтому вместо подсказки
-  // «повторно не показывается» — выпуск нового: старый слот удаляется,
-  // новый создаётся тем же addRecoverySlot и пишется одной записью.
-  const releaseRecovery = button('Выпустить новый код восстановления', {
-    kind: 'secondary',
-    onclick: async () => {
-      const old = app.vault.slots.find((slot) => slot.kind === 'recovery');
-      if (!old) return;
-      const confirmed = await dialogConfirm({
-        title: 'Новый код восстановления',
-        text:
-          'Старый код перестанет подходить. Новый покажется один раз: ' +
-          'запишите его. Остальные способы входа не изменятся. Продолжить?',
-        confirmLabel: 'Выпустить',
-        cancelLabel: 'Отмена',
-      });
-      if (!confirmed) return;
-      releaseRecovery.disabled = true;
-      const before = app.vault;
-      let replaced;
-      try {
-        replaced = await repo.replaceRecoverySlot(before, app.session.masterKey);
-      } catch (error) {
-        releaseRecovery.disabled = false;
-        showError(`код не заменён, старый действует: ${app.describeError(error)}`);
-        return;
-      }
-      // В памяти держим новый набор, но файл пишем одной записью ниже.
-      app.setVault(replaced.vault);
-      const confirmedIds = normalizeRecoveryConfirmed(
-        [
-          ...app.session.recoveryConfirmed.filter((id) => id !== old.id),
-          replaced.slot.id,
-        ],
-        replaced.vault.slots,
-      );
-      try {
-        await confirmAndSave(replaced.vault.slots.length, replaced.slot.id, {
-          recoveryConfirmed: confirmedIds,
-          render: false,
-          skipConfirm: true,
-        });
-      } catch (error) {
-        // Запись сорвалась: в памяти и в файле остаётся старый слот.
-        app.setVault(before);
-        releaseRecovery.disabled = false;
-        showError(
-          'код не заменён, старый действует: не удалось записать файл ' +
-            `(${app.describeError(error)})`,
-        );
-        return;
-      }
-      app.navigate('recovery', {
-        code: replaced.code,
-        next: 'slots',
-        first: true,
-        renewed: true,
-        unsavedCode: true,
-      });
-    },
-  });
   const addPrf = button('Добавить отпечаток', {
     kind: 'secondary',
     onclick: async () => {
@@ -409,15 +446,9 @@ export function renderSlots(app, props = {}) {
       hint(`больше ${MAX_SLOTS} способов нельзя: удалите один, чтобы добавить другой`),
     );
     addPassword.disabled = true;
-    addKeyfile.disabled = true;
-    addRecovery.disabled = true;
     addPrf.disabled = true;
-    // Замена кода число способов не меняет, поэтому доступна и на пределе.
-    if (hasRecovery) addRow.append(releaseRecovery);
   } else {
-    addRow.append(addPassword, addKeyfile);
-    if (hasRecovery) addRow.append(releaseRecovery);
-    else addRow.append(addRecovery);
+    addRow.append(addPassword);
     if (hasPrf) addRow.append(hint('отпечаток уже добавлен; удалите его, чтобы добавить другой'));
     else addRow.append(addPrf);
   }
@@ -426,10 +457,6 @@ export function renderSlots(app, props = {}) {
     hint(
       'Отпечаток привязан к устройству и аккаунту: если passkey ' +
         'синхронизируется, вход возможен и на других ваших устройствах',
-    ),
-    hint(
-      'Файл-ключ скачивается один раз. Сохраните его отдельно: без него ' +
-        'этот способ не сработает',
     ),
   );
   page.append(addBlock);

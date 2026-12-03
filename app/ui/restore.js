@@ -330,6 +330,13 @@ export function renderRestore(app) {
     found = null; // ключ теперь принадлежит сеансу
     busy = false;
     stopAttempt();
+    // Пинкод был привязан к прежнему файлу: с восстановленной копией он
+    // не работает, поэтому запись устройства удаляется.
+    try {
+      await app.writeSetting('pin', undefined);
+    } catch {
+      delete app.settings.pin;
+    }
     app.startSession(copy.vault, opened);
     app.reset('list');
     app.toast(

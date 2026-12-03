@@ -25,8 +25,17 @@ import {
   codeSection,
   persistenceSection,
 } from './sync.js';
+import { pinGateNeeded, renderPinGate } from './pin.js';
 
 export function renderTransfer(app) {
+  if (pinGateNeeded(app)) {
+    renderPinGate(app, {
+      text:
+        'Экспорт, импорт и копия требуют мастер-пароля: сессия открыта ' +
+        'пинкодом. Введите мастер-пароль, чтобы продолжить.',
+    });
+    return;
+  }
   const page = el('div', { class: 'page page-narrow' });
   const hasVault = Boolean(app.vault);
   const unlocked = Boolean(app.session);
@@ -211,6 +220,12 @@ export function renderTransfer(app) {
     app.vault = vault;
     app.vaultLoadError = null;
     app.listQuery = '';
+    // Пинкод принадлежал прежнему хранилищу: с новым файлом он не работает.
+    try {
+      await app.writeSetting('pin', undefined);
+    } catch {
+      delete app.settings.pin;
+    }
     // Импорт заменяет файл: копия, если она была, больше не про этот файл.
     await app.markChangedSinceExport();
     app.reset('unlock', {

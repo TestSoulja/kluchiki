@@ -35,7 +35,6 @@ import {
   P7_TEXT,
   SYNC_BLOB_LIMIT,
   etagHash,
-  groupSyncCode,
   overwriteText,
   persistenceState,
   persistenceValue,
@@ -46,6 +45,7 @@ import {
   uploadState,
 } from '../lib/sync.js';
 import { syncHead, syncPut } from '../lib/sync-net.js';
+import { codeCard } from './codes.js';
 
 function showDialog({ title, text, buttons, wide = false }) {
   return new Promise((resolve) => {
@@ -187,69 +187,17 @@ function askMasterPassword(app) {
   });
 }
 
-function selectContents(node) {
-  const selection = window.getSelection();
-  if (!selection) return;
-  const range = document.createRange();
-  range.selectNodeContents(node);
-  selection.removeAllRanges();
-  selection.addRange(range);
-  node.focus();
-}
-
 function showSyncCard(app, { code, mode }) {
   return new Promise((resolve) => {
-    const formatted = groupSyncCode(code);
     const model = mode === 'new' ? CARD_NEW : CARD_SHOW;
-    // Код — цель нажатия: тап по нему копирует 26 символов без дефисов.
-    // tabindex="0" оставляет блок доступным с клавиатуры (Enter/Space).
-    const block = el('div', {
-      class: 'code',
-      tabindex: '0',
-      role: 'button',
-      'aria-label': 'Скопировать код сохранения, 26 символов',
-      title: 'Скопировать код',
+    const card = codeCard(app, {
+      code,
+      label: 'Код сохранения, 26 символов',
+      ariaLabel: 'Скопировать код сохранения, 26 символов',
     });
-    for (const group of formatted.split('-')) {
-      block.append(el('span', { class: 'code-cell', text: group }));
-    }
-
-    const copy = button('Скопировать', { kind: 'secondary' });
-    let fallback = false;
-
-    async function copyCode() {
-      if (fallback) {
-        selectContents(block);
-        return;
-      }
-      const ok = await app.clipboard.copy(
-        code,
-        'Код сохранения',
-        'не удалось скопировать: выделите код и нажмите Ctrl+C',
-      );
-      if (ok) {
-        app.toast('Код скопирован');
-        return;
-      }
-      // Прежнее поведение: кнопка становится «Выделить код».
-      fallback = true;
-      copy.textContent = 'Выделить код';
-    }
-
-    copy.addEventListener('click', () => {
-      void copyCode();
-    });
-    block.addEventListener('click', () => {
-      void copyCode();
-    });
-    block.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      void copyCode();
-    });
+    const block = card.block;
 
     const actions = el('div', { class: 'dialog-actions' });
-    actions.append(copy);
 
     let agree = null;
     let agreeLabel = null;
@@ -278,12 +226,9 @@ function showSyncCard(app, { code, mode }) {
     const dialog = el(
       'dialog',
       { class: 'dialog dialog-card' },
-      el('h2', { class: 'dialog-title', text: model.title }),
+      el('h2', { class: 'dialog-title', text: 'Коды' }),
     );
-    if (mode === 'new') {
-      dialog.append(el('p', { class: 'dialog-text', text: CARD_NEW.label }));
-    }
-    dialog.append(block);
+    dialog.append(card.node);
     for (const text of model.paragraphs) {
       dialog.append(el('p', { class: 'dialog-text', text }));
     }

@@ -12,30 +12,27 @@ import {
 } from './dom.js';
 import { finishRecovery, normalizeRecoveryConfirmed, recoveryReminder } from '../lib/recovery.js';
 import * as repo from '../lib/repo.js';
+import { codeCard } from './codes.js';
 
 export function renderRecovery(app, props = {}) {
   const root = app.root;
   let code = String(props.code ?? '');
   const page = el('div', { class: 'page page-narrow' });
-  const title = heading('Код восстановления');
+  const title = heading('Коды');
 
   const intro = el('p', {
     class: 'text',
     text:
       'Этот код показывается один раз и не хранится в файле в открытом виде. ' +
-      'Запишите его на бумагу или вставьте в свой менеджер',
+      'Перепишите его на бумагу или вставьте в свой менеджер',
   });
 
-  const block = el('div', {
-    class: 'code',
-    tabindex: '0',
-    role: 'group',
-    'aria-label': 'код восстановления, 32 символа, 8 групп',
+  const card = codeCard(app, {
+    code,
+    label: 'Код восстановления, 32 символа',
+    ariaLabel: 'код восстановления, 32 символа, 8 групп',
   });
-  const groups = code.split('-');
-  for (const group of groups) {
-    block.append(el('span', { class: 'code-cell', text: group }));
-  }
+  const block = card.block;
 
   // Выпуск нового кода заменяет старый слот: копия на сервере, если она
   // есть, сделана со старым способом. Сохранить заново — решение человека,
@@ -49,30 +46,6 @@ export function renderRecovery(app, props = {}) {
             'Сохраните онлайн заново.',
         })
       : null;
-
-  const copied = el('p', { class: 'hint', hidden: true });
-  const copyButton = button('Копировать код', { kind: 'secondary' });
-  copyButton.addEventListener('click', async () => {
-    const value = code;
-    if (!value) return;
-    const ok = await app.clipboard.copy(
-      value,
-      'Код',
-      'не удалось скопировать: выделите код и нажмите Ctrl+C',
-    );
-    copied.hidden = ok;
-    if (!ok) copied.textContent = 'выделите код и нажмите Ctrl+C';
-  });
-
-  const selectButton = textButton('Выделить всё', () => {
-    const selection = window.getSelection();
-    if (!selection) return;
-    const range = document.createRange();
-    range.selectNodeContents(block);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    block.focus();
-  });
 
   const { input: agree, label: agreeLabel } = checkbox(
     'recovery-agree',
@@ -212,9 +185,8 @@ export function renderRecovery(app, props = {}) {
   const form = el(
     'form',
     { class: 'form', novalidate: true },
-    block,
+    card.node,
     ...(renewedNote ? [renewedNote] : []),
-    el('div', { class: 'actions' }, copyButton, selectButton),
     agreeLabel,
     warning,
     notSaved,
@@ -278,7 +250,7 @@ export function renderRecovery(app, props = {}) {
     }
   });
 
-  page.append(title, intro, form, copied);
+  page.append(title, intro, form);
   app.cleanup = () => {
     if (reminderTimer !== null) {
       clearInterval(reminderTimer);

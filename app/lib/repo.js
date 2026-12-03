@@ -8,7 +8,9 @@ import {
   writeVault,
   unlockVault,
   saveVault,
+  openBodyWithMasterKey,
 } from '../../src/vault.js';
+import { createPinRecord, unwrapPinRecord } from './pin.js';
 import {
   addSlot,
   removeSlot,
@@ -67,6 +69,32 @@ export async function unlockWith(vault, { kind, secret, slotId }) {
     recoveryConfirmed: opened.body.recoveryConfirmed ?? [],
     slot: opened.slot,
   };
+}
+
+// Вход пинкодом: запись устройства разворачивает MK, дальше — то же тело,
+// что после любого другого входа. В файл пинкод не попадает.
+export async function unlockWithPin(vault, record, pin) {
+  const masterKey = await unwrapPinRecord(record, pin, vault);
+  let body;
+  try {
+    body = await openBodyWithMasterKey(vault, masterKey);
+  } catch (error) {
+    masterKey.fill(0);
+    throw error;
+  }
+  return {
+    masterKey,
+    entries: body.entries,
+    slotSetMismatch: compareSlotSets(vault, body.slots),
+    slotIds: body.slots,
+    recoveryConfirmed: body.recoveryConfirmed ?? [],
+    slot: null,
+    unlockedBy: 'pin',
+  };
+}
+
+export async function makePinRecord(vault, masterKey, pin, options = {}) {
+  return createPinRecord({ pin, masterKey, vault, ...options });
 }
 
 // Сверка текущего заголовка с набором, который помнит расшифрованное тело.

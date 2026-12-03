@@ -82,6 +82,8 @@ export function decodeSession(raw) {
     recoveryConfirmed: [...data.recoveryConfirmed],
     recoveryConfirmedFromSetting: data.recoveryConfirmedFromSetting === true,
     slotSetMismatch: data.slotSetMismatch ?? null,
+    unlockedBy: typeof data.unlockedBy === 'string' ? data.unlockedBy : 'password',
+    masterConfirmed: data.masterConfirmed === true,
     screen: typeof data.screen === 'string' ? data.screen : 'list',
   };
 }
@@ -94,6 +96,8 @@ export function encodeSession(state) {
     recoveryConfirmed: state.recoveryConfirmed,
     recoveryConfirmedFromSetting: state.recoveryConfirmedFromSetting === true,
     slotSetMismatch: state.slotSetMismatch ?? null,
+    unlockedBy: typeof state.unlockedBy === 'string' ? state.unlockedBy : 'password',
+    masterConfirmed: state.masterConfirmed === true,
     screen: state.screen,
   });
 }

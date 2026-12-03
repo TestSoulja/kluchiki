@@ -49,6 +49,7 @@ export function renderList(app, props = {}) {
     menu('Ещё', [
       { label: 'Когда записи пропадут', run: () => app.navigate('loss') },
       { label: 'Способы входа', run: () => app.navigate('slots') },
+      { label: 'Восстановление', run: () => app.navigate('rescue') },
       { label: 'Экспорт, импорт и копия', run: () => app.navigate('transfer') },
       { label: 'Стереть всё', run: () => app.navigate('erase') },
       { label: 'Заблокировать', run: () => app.lock('manual') },
